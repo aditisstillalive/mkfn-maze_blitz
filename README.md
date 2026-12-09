@@ -18,6 +18,8 @@ Entry for the make.fun bounty [64-Maze Blitz](https://make.fun/bounty/u-bryanpha
 - `tools/brute.py`: an independent (row, col) BFS used as the oracle.
 - `tools/gen.py`: seeded generator for every maze kind in the rules (random, dense, rooms, open, pocket, cave, serpentine, spiral, perfect, braided, thin, small).
 - `tools/check.py`: cross-checks `main.run` against the oracle (and the kit's reference outputs) and times it.
+- `tools/cputime.py`: CPU time of `main.py` net of a do-nothing Python, run inside the pinned image.
+- `tools/ab_flat.py`: a bidirectional flat BFS tried for pass 2. It is exact (0 mismatches against the oracle) and faster on braided mazes and pockets on its own, but in-image it cost more than it saved on serpentines, the heaviest hidden kind (8 hidden-shaped cases: 210.8 ms against 208.3 ms). Not adopted.
 
 ```
 python3.13 tools/gen.py 7 mix 64 > /tmp/mix.in

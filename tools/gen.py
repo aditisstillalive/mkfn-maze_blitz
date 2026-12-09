@@ -75,6 +75,16 @@ def cave(rng, r, c):
     return place_se(g, rng)
 
 
+def serpentine_any(rng, r, c):
+    """Serpentine with S and E anywhere on the corridor, not only at its ends."""
+    g = serpentine(rng, r, c)
+    for row in g:
+        for x, ch in enumerate(row):
+            if ch in "SE":
+                row[x] = "."
+    return place_se(g, rng)
+
+
 def serpentine(rng, r, c):
     g = [["#" for _ in range(c)] for _ in range(r)]
     for y in range(0, r, 2):
@@ -143,6 +153,7 @@ KINDS = {
     "pocket": lambda rng: pocket(rng, rng.randint(40, 120), rng.randint(40, 120)),
     "cave": lambda rng: cave(rng, rng.randint(60, 120), rng.randint(60, 120)),
     "serpentine": lambda rng: serpentine(rng, rng.randint(30, 117), rng.randint(30, 117)),
+    "serpentine_any": lambda rng: serpentine_any(rng, rng.randint(30, 117), rng.randint(30, 117)),
     "spiral": lambda rng: spiral(rng, rng.randint(30, 117), rng.randint(30, 117)),
     "perfect": lambda rng: perfect(rng, rng.randint(60, 120), rng.randint(60, 120), False),
     "braided": lambda rng: perfect(rng, rng.randint(60, 120), rng.randint(60, 120), True),
