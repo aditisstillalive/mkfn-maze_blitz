@@ -1,7 +1,9 @@
 # 64-Maze Blitz — make.fun entry: exact BFS shortest paths for a batch of mazes.
 #
-# Reads the one file in /input (<id>.in), writes /output/<id>.out: one line per
-# maze, the fewest up/down/left/right steps from S to E, or -1.
+# Answers every regular .in file in /input, in sorted order (none: every
+# regular non-hidden file; still none: stdin to stdout), each to
+# /output/<stem>.out: one line per maze, the fewest up/down/left/right steps
+# from S to E, or -1 (also -1 if a maze lacks S or E; 0 if they coincide).
 #
 # Bitset BFS on Python big ints. A maze block of R lines of C chars plus their
 # LF is read as one bit string of width W = C + 1: open cells (. S E) are 1,
@@ -10,8 +12,6 @@
 # outside the open mask. One BFS layer is four shifts, ORed, masked by the
 # cells not yet reached. Searching from S and E alternately ends unreachable
 # mazes as soon as the smaller side runs dry (S or E shut in a pocket).
-import os
-
 #
 # Long corridors (serpentines, perfect mazes) need thousands of layers, and a
 # bitset layer costs the whole grid, while a flat-array BFS costs each open
@@ -20,6 +20,7 @@ import os
 # half-layers equal to the flat BFS's whole cost (open*1667 // (10000 + bits));
 # past it, the maze is re-solved by flat BFS. Worst case is about twice the
 # better method (ski rental); open grids and pockets never reach the budget.
+import os
 
 # bytes -> ASCII '0'/'1': open cells to '1', everything else to '0'
 _BITS = bytes((49 if c in b".SE" else 48) for c in range(256))
@@ -71,6 +72,10 @@ def solve(block, w):
     opn = int(block.translate(_BITS), 2)
     si = block.find(b"S")
     ei = block.find(b"E")
+    if si < 0 or ei < 0:  # no S or no E: nothing to reach
+        return -1
+    if si == ei:
+        return 0
     fs = 1 << (n - si)
     fe = 1 << (n - ei)
     layer_cost = 10000 + n  # one half-layer, in units of 0.15 ns
@@ -109,9 +114,17 @@ def solve(block, w):
 
 
 def run(data):
-    """Answers for a whole input file, as the output text."""
+    """Answers for a whole input file, as the output text ('' for no mazes)."""
+    if b"\r" in data:
+        data = data.replace(b"\r\n", b"\n")
+    if not data.strip():
+        return ""
+    if not data.endswith(b"\n"):
+        data += b"\n"
     lines_end = data.index(b"\n")
     t = int(data[:lines_end])
+    if t <= 0:
+        return ""
     p = lines_end + 1
     out = []
     for _ in range(t):
@@ -125,19 +138,26 @@ def run(data):
     return "\n".join(out) + "\n"
 
 
-def main():
+def input_files(root="/input"):
+    """Sorted regular .in files in root; failing that, regular non-hidden files."""
     try:
-        names = os.listdir("/input")
+        with os.scandir(root) as it:
+            files = sorted(e.name for e in it if e.is_file())
     except OSError:
-        names = []
-    if names:
-        name = names[0]
-        with open("/input/" + name, "rb") as f:
+        return []
+    ins = [n for n in files if n.endswith(".in")]
+    return ins or [n for n in files if not n.startswith(".")]
+
+
+def main(root="/input", out_root="/output"):
+    names = input_files(root)
+    for name in names:
+        with open(root + "/" + name, "rb") as f:
             data = f.read()
         stem = name[:-3] if name.endswith(".in") else name
-        with open("/output/" + stem + ".out", "w") as f:
+        with open(out_root + "/" + stem + ".out", "w") as f:
             f.write(run(data))
-    else:  # the listing's sample check pipes stdin to stdout
+    if not names:  # the listing's sample check pipes stdin to stdout
         import sys
 
         sys.stdout.write(run(sys.stdin.buffer.read()))

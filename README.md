@@ -8,7 +8,12 @@ Entry for the make.fun bounty [64-Maze Blitz](https://make.fun/bounty/u-bryanpha
 
 ## How it works
 
-`main.py` reads the one file in `/input` and writes `/output/<id>.out`.
+`main.py` answers every regular `.in` file in `/input` in sorted order, each to `/output/<stem>.out`. If there is none, it takes every regular non-hidden file. If there is still none, it reads stdin and writes stdout, which is what the listing's sample check uses.
+
+Defensive input handling:
+- CRLF is read as LF, and a missing final LF is tolerated.
+- An empty batch (`t = 0`, a bare `0` or an empty file) writes an empty answer.
+- A maze with no S or no E answers -1.
 
 - **Bitset BFS.** Each maze block (R lines of C chars plus LF) becomes one Python big int via `bytes.translate` and `int(s, 2)`; the LF column is the wall pad that stops a step wrapping between rows. One BFS layer is four shifts ORed and masked by the cells not yet reached. S and E expand alternately, so a maze with S or E shut in a pocket ends as soon as that side runs dry.
 - **Flat BFS fallback for corridors.** A bitset layer costs the whole grid; a serpentine needs thousands of layers. When the frontier is a corridor (far below the cells a flat BFS clears in the time of one layer), or the layer budget equal to a flat BFS's full cost runs out, the maze is re-solved by a layered BFS over a padded `bytearray`.
@@ -18,6 +23,7 @@ Entry for the make.fun bounty [64-Maze Blitz](https://make.fun/bounty/u-bryanpha
 - `tools/brute.py`: an independent (row, col) BFS used as the oracle.
 - `tools/gen.py`: seeded generator for every maze kind in the rules (random, dense, rooms, open, pocket, cave, serpentine, spiral, perfect, braided, thin, small).
 - `tools/check.py`: cross-checks `main.run` against the oracle (and the kit's reference outputs) and times it.
+- `tools/test_main.py`: exact-string tests of whole outputs: the brief example, CRLF input, no final LF, a missing S or E, 1×1 mazes, t=0, an empty file, no wrapping at row ends, and the `/input` file-selection rules.
 - `tools/cputime.py`: CPU time of `main.py` net of a do-nothing Python, run inside the pinned image.
 - `tools/ab_flat.py`: a bidirectional flat BFS tried for pass 2. It is exact (0 mismatches against the oracle) and faster on braided mazes and pockets on its own, but in-image it cost more than it saved on serpentines, the heaviest hidden kind (8 hidden-shaped cases: 210.8 ms against 208.3 ms). Not adopted.
 
