@@ -1,35 +1,34 @@
 """Time main.py against a do-nothing Python, as make.fun does (CPU net of null).
 
 usage (inside the pinned image, /input and /output mounted):
-  python3.13 tools/cputime.py /bot/main.py [runs]
-Prints median wall and user+sys CPU for the entry and the null program.
+  python3.13 tools/cputime.py <rounds> /bot/main.py [/other/main.py ...]
+Each round runs the null program (python3 -P -s -c pass) and then every entry
+once, with the grader's flags (python3 -P -s <entry>). An entry's time for the
+round is its user+sys CPU minus that round's null; the median over rounds is
+printed per entry, in ms. Interleaving keeps slow drift of the machine out of
+the comparison, and several entries can be compared on the same input.
 """
 import resource
 import subprocess
 import sys
-import time
 
 
-def measure(argv, runs):
-    walls, cpus = [], []
-    for _ in range(runs):
-        before = resource.getrusage(resource.RUSAGE_CHILDREN)
-        t = time.perf_counter()
-        subprocess.run(argv, check=True)
-        walls.append(time.perf_counter() - t)
-        after = resource.getrusage(resource.RUSAGE_CHILDREN)
-        cpus.append(after.ru_utime - before.ru_utime + after.ru_stime - before.ru_stime)
-    walls.sort()
-    cpus.sort()
-    return walls[runs // 2], cpus[runs // 2]
+def cpu(argv):
+    before = resource.getrusage(resource.RUSAGE_CHILDREN)
+    subprocess.run(argv, check=True)
+    after = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return after.ru_utime - before.ru_utime + after.ru_stime - before.ru_stime
 
 
 if __name__ == "__main__":
-    entry = sys.argv[1]
-    runs = int(sys.argv[2]) if len(sys.argv) > 2 else 9
+    rounds = int(sys.argv[1])
+    entries = sys.argv[2:]
     py = sys.executable
-    ew, ec = measure([py, entry], runs)
-    nw, nc = measure([py, "-c", "pass"], runs)
-    print(f"entry wall {ew * 1000:7.1f} ms  cpu {ec * 1000:7.1f} ms")
-    print(f"null  wall {nw * 1000:7.1f} ms  cpu {nc * 1000:7.1f} ms")
-    print(f"net   cpu {(ec - nc) * 1000:7.1f} ms")
+    nets = [[] for _ in entries]
+    for _ in range(rounds):
+        null = cpu([py, "-P", "-s", "-c", "pass"])
+        for i, entry in enumerate(entries):
+            nets[i].append(cpu([py, "-P", "-s", entry]) - null)
+    for entry, times in zip(entries, nets):
+        times.sort()
+        print(f"{times[len(times) // 2] * 1000:7.2f} ms  {entry}")

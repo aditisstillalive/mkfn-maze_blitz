@@ -10,60 +10,118 @@
 # walls and the LF column are 0. The LF column is the wall pad that stops a
 # left/right step wrapping into the next row; steps off the top or bottom fall
 # outside the open mask. One BFS layer is four shifts, ORed, masked by the
-# cells not yet reached. Searching from S and E alternately ends unreachable
-# mazes as soon as the smaller side runs dry (S or E shut in a pocket).
+# cells not yet reached. S and E expand alternately (the loop swaps sides), so
+# a maze with S or E shut in a pocket ends as soon as that side runs dry.
 #
-# Long corridors (serpentines, perfect mazes) need thousands of layers, and a
-# bitset layer costs the whole grid, while a flat-array BFS costs each open
-# cell once. Measured on CPython 3.13: a half-layer is ~1.5 us + 0.15 ns/bit,
-# a flat BFS ~250 ns per open cell. So the bitset search gets a budget of
-# half-layers equal to the flat BFS's whole cost (open*1667 // (10000 + bits));
-# past it, the maze is re-solved by flat BFS. Worst case is about twice the
-# better method (ski rental); open grids and pockets never reach the budget.
+# Corridors need thousands of layers, and a bitset layer costs the whole grid,
+# while a flat BFS costs each cell it reaches once. Measured on CPython 3.13: a
+# half-layer is ~1.5 us + 0.15 ns/bit, a flat BFS ~250 ns per cell. Checked at
+# half-layer 8 and every 16 after, a frontier under 1/3 of what a flat BFS
+# clears in the time of two half-layers, twice in a row (rooms and dense mazes
+# are thin only at a door), or a spent budget of half-layers equal to a flat
+# BFS's whole cost, hands the maze to flat_bfs, which solves it from scratch.
+#
+# flat_bfs walks a list of 0/1 cell flags padded by a wall row top and bottom.
+# Where straight one-cell-wide corridors at least 2 cells long (open on one
+# axis, walled on the other, S and E excluded) hold at least a quarter of the
+# open cells, entering one
+# walks it to its far end in a tight loop and queues that end at its true
+# distance (pend), instead of one BFS layer per cell. Only a corridor's two end
+# cells are marked: its inner cells can be entered through them alone.
+#
+# Compiling this file is part of every run's CPU time (~1.4 ms), so the code
+# is kept short: every statement costs about 7 us of compile on each test.
 import os
 
 # bytes -> ASCII '0'/'1': open cells to '1', everything else to '0'
 _BITS = bytes((49 if c in b".SE" else 48) for c in range(256))
-# bytes -> 0/1 cell flags for the flat BFS
-_FLAGS = bytes((1 if c in b".SE" else 0) for c in range(256))
+# ASCII '0'/'1' -> bytes 0/1, and bytes -> 0/1 open-cell flags
+_DIGITS = bytes.maketrans(b"01", b"\0\1")
+_FLAGS = _BITS.translate(_DIGITS)
 
 
-def flat_bfs(block, w, s, e):
-    """Layered BFS over a flat bytearray padded by a wall row top and bottom.
+def hop(g, R, pend, p, q, d):
+    """From p at distance d, cross the corridor that starts at q."""
+    k = q - p
+    j = q + k
+    while R[j]:
+        j += k
+    g[q] = g[j - k] = 0  # j is the open cell past the corridor's far end
+    if g[j]:
+        d += (j - p) // k
+        if d in pend:
+            pend[d].append(j)
+        else:
+            pend[d] = [j]
 
-    s, e are indices into block; the LF column is the side wall pad.
-    """
-    g = bytearray(w) + block.translate(_FLAGS) + bytearray(w)
+
+def flat_bfs(block, w, s, e, opn):
+    """Layered BFS from S over the cell flags, crossing corridors by hop()."""
+    n = len(block) - 1
+    wl = ((1 << (n + 1)) - 1) ^ opn
+    se = ~((1 << (n - s)) | (1 << (n - e)))
+    h = opn & se & (opn << 1) & (opn >> 1) & (wl << w) & (wl >> w)
+    v = opn & se & (opn << w) & (opn >> w) & (wl << 1) & (wl >> 1)
+    h &= h >> 1  # corridors of 2+ cells: a 1-cell gap is cheaper as a step
+    v &= v >> w
+    run = h | (h << 1) | v | (v << w)
+    if run.bit_count() * 4 < opn.bit_count():
+        run = 0
+    pad = bytes(w)
+    R = pad + format(run, "0%db" % (n + 1)).encode().translate(_DIGITS) + pad
+    g = [0] * w + list(block.translate(_FLAGS)) + [0] * w
+    pend = {}  # distance -> corridor far ends arriving then
     s += w
     e += w
     g[s] = 0
     frontier = [s]
     d = 0
-    while frontier:
-        d += 1
+    while True:
         nxt = []
         push = nxt.append
         for p in frontier:
             q = p - 1
             if g[q]:
-                g[q] = 0
-                push(q)
+                if R[q]:
+                    hop(g, R, pend, p, q, d)
+                else:
+                    g[q] = 0
+                    push(q)
             q = p + 1
             if g[q]:
-                g[q] = 0
-                push(q)
+                if R[q]:
+                    hop(g, R, pend, p, q, d)
+                else:
+                    g[q] = 0
+                    push(q)
             q = p - w
             if g[q]:
-                g[q] = 0
-                push(q)
+                if R[q]:
+                    hop(g, R, pend, p, q, d)
+                else:
+                    g[q] = 0
+                    push(q)
             q = p + w
             if g[q]:
-                g[q] = 0
-                push(q)
+                if R[q]:
+                    hop(g, R, pend, p, q, d)
+                else:
+                    g[q] = 0
+                    push(q)
+        d += 1
         if not g[e]:
             return d
+        for j in pend.pop(d, ()):
+            if g[j]:
+                if j == e:
+                    return d
+                g[j] = 0
+                push(j)
+        if not nxt:
+            if not pend:
+                return -1
+            d = min(pend) - 1  # nothing until the next corridor end arrives
         frontier = nxt
-    return -1
 
 
 def solve(block, w):
@@ -76,87 +134,61 @@ def solve(block, w):
         return -1
     if si == ei:
         return 0
-    fs = 1 << (n - si)
-    fe = 1 << (n - ei)
-    layer_cost = 10000 + n  # one half-layer, in units of 0.15 ns
-    budget = opn.bit_count() * 1667 // layer_cost
-    rs = opn ^ fs  # open cells S has not reached
-    re_ = opn ^ fe  # open cells E has not reached
-    vs = fs  # cells S has reached
-    ve = fe  # cells E has reached
+    f = 1 << (n - si)  # this side's frontier, then the other side's
+    fo = 1 << (n - ei)
+    r = opn ^ f  # open cells this side has not reached
+    ro = opn ^ fo
+    cost = 10000 + n  # one half-layer, in units of 0.15 ns
+    budget = opn.bit_count() * 1667 // cost
     d = 0
-    check = 16
+    check = 8
+    hits = 0
     while True:
         if d >= check:
-            # Corridor frontiers: the last two half-layers reached under a
-            # quarter of the cells a flat BFS processes in the time of two
-            # bitset half-layers. The factor 4 keeps rooms and dense random
-            # mazes, whose thin stretches end soon, on the bitset.
-            if d > budget or (fs.bit_count() + fe.bit_count()) * 6668 < 2 * layer_cost:
-                return flat_bfs(block, w, si, ei)
-            check += 32
+            hits = hits + 1 if (f.bit_count() + fo.bit_count()) * 5000 < 2 * cost else 0
+            if hits > 1 or d > budget:
+                return flat_bfs(block, w, si, ei, opn)
+            check += 16
         d += 1
-        fs = ((fs << 1) | (fs >> 1) | (fs << w) | (fs >> w)) & rs
-        if not fs:
+        f = ((f << 1) | (f >> 1) | (f << w) | (f >> w)) & r
+        if not f:
             return -1
-        if fs & ve:
+        if f & ro != f:  # reached a cell the other side has reached
             return d
-        rs ^= fs
-        vs |= fs
-        d += 1
-        fe = ((fe << 1) | (fe >> 1) | (fe << w) | (fe >> w)) & re_
-        if not fe:
-            return -1
-        if fe & vs:
-            return d
-        re_ ^= fe
-        ve |= fe
+        r ^= f
+        f, fo, r, ro = fo, f, ro, r
 
 
 def run(data):
     """Answers for a whole input file, as the output text ('' for no mazes)."""
     if b"\r" in data:
         data = data.replace(b"\r\n", b"\n")
-    if not data.strip():
-        return ""
-    if not data.endswith(b"\n"):
-        data += b"\n"
-    lines_end = data.index(b"\n")
-    t = int(data[:lines_end])
-    if t <= 0:
-        return ""
-    p = lines_end + 1
+    data += b"\n"  # a missing final LF; a spare one is never read
+    p = data.index(b"\n") + 1
     out = []
-    for _ in range(t):
+    for _ in range(int(data[:p].strip() or 0)):
         q = data.index(b"\n", p)
         r, c = data[p:q].split()
         w = int(c) + 1
-        p = q + 1
-        q = p + int(r) * w
-        out.append(str(solve(data[p:q], w)))
-        p = q
-    return "\n".join(out) + "\n"
+        p = q + 1 + int(r) * w
+        out.append(str(solve(data[q + 1:p], w)))
+    return "\n".join(out) + "\n" if out else ""
 
 
 def input_files(root="/input"):
     """Sorted regular .in files in root; failing that, regular non-hidden files."""
     try:
-        with os.scandir(root) as it:
-            files = sorted(e.name for e in it if e.is_file())
+        names = sorted(e.name for e in os.scandir(root) if e.is_file())
     except OSError:
         return []
-    ins = [n for n in files if n.endswith(".in")]
-    return ins or [n for n in files if not n.startswith(".")]
+    return [n for n in names if n[-3:] == ".in"] or [n for n in names if n[:1] != "."]
 
 
 def main(root="/input", out_root="/output"):
     names = input_files(root)
     for name in names:
-        with open(root + "/" + name, "rb") as f:
-            data = f.read()
-        stem = name[:-3] if name.endswith(".in") else name
-        with open(out_root + "/" + stem + ".out", "w") as f:
-            f.write(run(data))
+        data = open(root + "/" + name, "rb").read()
+        open(out_root + "/" + name.removesuffix(".in") + ".out", "w").write(run(data))
     if not names:  # the listing's sample check pipes stdin to stdout
         import sys
 

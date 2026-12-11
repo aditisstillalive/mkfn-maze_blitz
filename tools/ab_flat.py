@@ -9,7 +9,8 @@ mazes. Alone, flat_bfs2 is 2-4x faster on braided/rooms/pockets but 3-12%
 slower on full-sweep corridors. Inside the solver it only runs after the
 corridor switch, and in-image CPU net of null over 8 hidden-shaped cases
 summed 210.8 ms against pass 1's 208.3 ms (serpentine 86.4 vs 79.9), so it
-was not adopted.
+was not adopted. Pass 3 replaced main.flat_bfs with a list-based BFS that
+crosses straight corridors in one hop; this script now compares that one.
 """
 import os
 import sys
@@ -19,6 +20,11 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.dirname(__file__))
 import brute  # noqa: E402
 import main as m  # noqa: E402
+
+
+def flat(blk, w, s, e):
+    """main.flat_bfs (pass 3 takes the open-cell bit mask as well)."""
+    return m.flat_bfs(blk, w, s, e, int(blk.translate(m._BITS), 2))
 
 
 def flat_bfs2(block, w, s, e):
@@ -88,12 +94,12 @@ for path in sys.argv[1:]:
     mazes = blocks(data)
     want = brute.answers(data.decode())
     for i, (blk, w, s, e) in enumerate(mazes):
-        a, b = m.flat_bfs(blk, w, s, e), flat_bfs2(blk, w, s, e)
+        a, b = flat(blk, w, s, e), flat_bfs2(blk, w, s, e)
         total += 1
         if a != want[i] or b != want[i]:
             bad += 1
             print(f"MISMATCH {path}#{i}: brute={want[i]} flat={a} flat2={b}")
-    t1, t2 = best(m.flat_bfs, mazes), best(flat_bfs2, mazes)
+    t1, t2 = best(flat, mazes), best(flat_bfs2, mazes)
     print(f"{os.path.basename(path):24s} flat={t1 * 1000:7.2f} ms  flat2={t2 * 1000:7.2f} ms  ratio={t2 / t1:5.2f}")
 print(f"{total} mazes, {bad} mismatches")
 sys.exit(1 if bad else 0)
